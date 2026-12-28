@@ -1,0 +1,732 @@
+-- froblox.lua — v5 (completo, fecha o bridge loop)
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local Workspace        = game:GetService("Workspace")
+local Camera           = Workspace.CurrentCamera
+local LocalPlayer      = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
+local HttpService      = game:GetService("HttpService")
+
+local IMAGE_URL = "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/fundo.png"
+
+local Config = {
+    ESP = {
+        Enabled = false,
+        BoxColor = Color3.fromRGB(0, 255, 0),
+        NameColor = Color3.fromRGB(255, 255, 255),
+        HealthColor = Color3.fromRGB(255, 60, 60),
+        TextSize = 12,
+        BoxThickness = 1.5,
+        MaxDistance = 1000,
+        BoxWidthRatio = 0.55,
+    },
+    Aimbot = {
+        Enabled = false,
+        AlwaysOn = true,
+        FOV = 120,
+        Range = 500,
+        Smoothness = 0.5,
+        IgnoreFriends = true,
+        WallCheck = true,
+        TeamCheck = true,
+        Prediction = 0.16,
+        AimPart = "Head",
+        DrawFOV = false,
+    },
+    Fullbridge = {
+        Enabled = false,
+        Endpoint = "",
+        Interval = 1.0,
+        AuthToken = "",
+        LastResult = "idle",
+    },
+}
+
+local function httpRequest(url, method, headers, body)
+    headers = headers or {}
+    if syn and syn.request then
+        local ok, res = pcall(function()
+            return syn.request({Url = url, Method = method or "GET", Headers = headers, Body = body})
+        end)
+        if ok and res then return res.Body, res.StatusCode end
+    end
+    if request then
+        local ok, res = pcall(function()
+            return request({Url = url, Method = method or "GET", Headers = headers, Body = body})
+        end)
+        if ok and res then return res.Body, res.StatusCode end
+    end
+    if method == "GET" or method == nil then
+        local ok, body2 = pcall(function() return HttpService:GetAsync(url, false, headers) end)
+        if ok then return body2, 200 end
+    else
+        local ok, body2 = pcall(function()
+            return HttpService:PostAsync(url, body or "", Enum.HttpContentType.ApplicationJson, false, headers)
+        end)
+        if ok then return body2, 200 end
+    end
+    return nil, 0
+end
+
+local FriendsCache = {}
+local function refreshFriends()
+    FriendsCache = {}
+    local ok, pages = pcall(function() return Players:GetFriendsAsync(LocalPlayer.UserId) end)
+    if ok and pages then
+        while true do
+            for _, f in ipairs(pages:GetCurrentPage()) do FriendsCache[f.Id] = true end
+            if pages.IsFinished then break end
+            pcall(function() pages:AdvanceToNextPageAsync() end)
+        end
+    end
+end
+task.spawn(refreshFriends)
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "FrobloxUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 340, 0, 460)
+Main.Position = UDim2.new(0, 20, 0, 60)
+Main.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.ClipsDescendants = true
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 4)
+local MainStroke = Instance.new("UIStroke", Main)
+MainStroke.Color = Color3.fromRGB(0, 200, 120); MainStroke.Thickness = 1
+
+local BgImage = Instance.new("ImageLabel")
+BgImage.Size = UDim2.new(1, 0, 1, 0)
+BgImage.BackgroundTransparency = 1
+BgImage.Image = IMAGE_URL
+BgImage.ScaleType = Enum.ScaleType.Crop
+BgImage.ImageTransparency = 0.35
+BgImage.ZIndex = 0
+BgImage.Parent = Main
+
+local BgOverlay = Instance.new("Frame")
+BgOverlay.Size = UDim2.new(1, 0, 1, 0)
+BgOverlay.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
+BgOverlay.BackgroundTransparency = 0.25
+BgOverlay.BorderSizePixel = 0
+BgOverlay.ZIndex = 1
+BgOverlay.Parent = Main
+
+do
+    local dragging, dragStart, startPos
+    Main.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1
+        or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = inp.Position; startPos = Main.Position
+            inp.Changed:Connect(function()
+                if inp.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    Main.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement
+        or inp.UserInputType == Enum.UserInputType.Touch) then
+            local delta = inp.Position - dragStart
+            Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+                                      startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 28)
+Header.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+Header.BackgroundTransparency = 0.1
+Header.BorderSizePixel = 0
+Header.ZIndex = 3
+Header.Parent = Main
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -70, 1, 0)
+Title.Position = UDim2.new(0, 8, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "FROBLOX • v5"
+Title.TextColor3 = Color3.fromRGB(0, 220, 140)
+Title.Font = Enum.Font.Code
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.ZIndex = 4
+Title.Parent = Header
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 26, 0, 20)
+MinBtn.Position = UDim2.new(1, -56, 0.5, -10)
+MinBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 46)
+MinBtn.Text = "—"
+MinBtn.TextColor3 = Color3.fromRGB(230, 230, 230)
+MinBtn.Font = Enum.Font.Code
+MinBtn.TextSize = 14
+MinBtn.BorderSizePixel = 0
+MinBtn.ZIndex = 4
+MinBtn.Parent = Header
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 3)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 26, 0, 20)
+CloseBtn.Position = UDim2.new(1, -28, 0.5, -10)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(70, 30, 30)
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Color3.fromRGB(240, 120, 120)
+CloseBtn.Font = Enum.Font.Code
+CloseBtn.TextSize = 14
+CloseBtn.BorderSizePixel = 0
+CloseBtn.ZIndex = 4
+CloseBtn.Parent = Header
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 3)
+
+local Body = Instance.new("Frame")
+Body.Size = UDim2.new(1, 0, 1, -28)
+Body.Position = UDim2.new(0, 0, 0, 28)
+Body.BackgroundTransparency = 1
+Body.ZIndex = 2
+Body.Parent = Main
+
+local minimized = false
+MinBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    Body.Visible = not minimized
+    MinBtn.Text = minimized and "+" or "—"
+    Main.Size = minimized and UDim2.new(0, 340, 0, 28) or UDim2.new(0, 340, 0, 460)
+end)
+CloseBtn.MouseButton1Click:Connect(function()
+    ScreenGui.Enabled = false
+end)
+
+local Tabs = Instance.new("Frame")
+Tabs.Size = UDim2.new(1, 0, 0, 26)
+Tabs.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+Tabs.BorderSizePixel = 0
+Tabs.ZIndex = 3
+Tabs.Parent = Body
+
+local tabNames = {"Aim", "ESP", "Bridge"}
+local tabButtons, pages = {}, {}
+for i, name in ipairs(tabNames) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1/3, 0, 1, 0)
+    btn.Position = UDim2.new((i-1)/3, 0, 0, 0)
+    btn.BackgroundTransparency = 1
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(190, 190, 190)
+    btn.Font = Enum.Font.Code
+    btn.TextSize = 12
+    btn.ZIndex = 4
+    btn.Parent = Tabs
+    tabButtons[i] = btn
+
+    local page = Instance.new("ScrollingFrame")
+    page.Size = UDim2.new(1, -8, 1, -30)
+    page.Position = UDim2.new(0, 4, 0, 28)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 2
+    page.Visible = (i == 1)
+    page.ZIndex = 3
+    page.Parent = Body
+    pages[i] = page
+end
+local function selectTab(idx)
+    for i, p in ipairs(pages) do
+        p.Visible = (i == idx)
+        tabButtons[i].TextColor3 = (i == idx) and Color3.fromRGB(0, 220, 140) or Color3.fromRGB(190, 190, 190)
+    end
+end
+for i, btn in ipairs(tabButtons) do
+    btn.MouseButton1Click:Connect(function() selectTab(i) end)
+end
+
+local function addToggle(parent, text, state, cb)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 26)
+    btn.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
+    btn.BackgroundTransparency = 0.15
+    btn.BorderSizePixel = 0
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.ZIndex = 4
+    btn.Parent = parent
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 3)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -40, 1, 0)
+    lbl.Position = UDim2.new(0, 8, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 5
+    lbl.Parent = btn
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 16, 0, 16)
+    dot.Position = UDim2.new(1, -24, 0.5, -8)
+    dot.BackgroundColor3 = state and Color3.fromRGB(0, 220, 140) or Color3.fromRGB(70, 70, 80)
+    dot.BorderSizePixel = 0
+    dot.ZIndex = 5
+    dot.Parent = btn
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        dot.BackgroundColor3 = state and Color3.fromRGB(0, 220, 140) or Color3.fromRGB(70, 70, 80)
+        cb(state)
+    end)
+    return btn
+end
+
+local function addSlider(parent, text, minV, maxV, initV, cb)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -8, 0, 16)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = string.format("%s: %d", text, initV)
+    lbl.TextColor3 = Color3.fromRGB(235, 235, 235)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 4
+    lbl.Parent = parent
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -16, 0, 20)
+    bar.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
+    bar.BorderSizePixel = 0
+    bar.ZIndex = 4
+    bar.Parent = parent
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 3)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((initV - minV)/(maxV - minV), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(0, 220, 140)
+    fill.BorderSizePixel = 0
+    fill.ZIndex = 5
+    fill.Parent = bar
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 3)
+
+    local dragging = false
+    local function update(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        local val = math.floor(minV + rel * (maxV - minV) + 0.5)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        lbl.Text = string.format("%s: %d", text, val)
+        cb(val)
+    end
+    bar.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1
+        or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; update(inp.Position.X)
+        end
+    end)
+    bar.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1
+        or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement
+        or inp.UserInputType == Enum.UserInputType.Touch) then
+            update(inp.Position.X)
+        end
+    end)
+    return bar
+end
+
+local function layout(parent, children)
+    local y = 4
+    for _, c in ipairs(children) do
+        c.Position = UDim2.new(0, 4, 0, y)
+        y = y + c.AbsoluteSize.Y + 6
+    end
+end
+
+layout(pages[1], {
+    addToggle(pages[1], "Aimbot", Config.Aimbot.Enabled, function(v) Config.Aimbot.Enabled = v end),
+    addToggle(pages[1], "Sempre ativo", Config.Aimbot.AlwaysOn, function(v) Config.Aimbot.AlwaysOn = v end),
+    addSlider(pages[1], "FOV (px)", 0, 200, Config.Aimbot.FOV, function(v) Config.Aimbot.FOV = v end),
+    addSlider(pages[1], "Alcance (m)", 0, 1000, Config.Aimbot.Range, function(v) Config.Aimbot.Range = v end),
+    addSlider(pages[1], "Smooth (%)", 0, 100, math.floor(Config.Aimbot.Smoothness*100),
+        function(v) Config.Aimbot.Smoothness = v/100 end),
+    addToggle(pages[1], "Ignorar amigos", Config.Aimbot.IgnoreFriends, function(v) Config.Aimbot.IgnoreFriends = v end),
+    addToggle(pages[1], "Checar parede", Config.Aimbot.WallCheck, function(v) Config.Aimbot.WallCheck = v end),
+    addToggle(pages[1], "Checar time", Config.Aimbot.TeamCheck, function(v) Config.Aimbot.TeamCheck = v end),
+    addToggle(pages[1], "Círculo FOV", Config.Aimbot.DrawFOV, function(v) Config.Aimbot.DrawFOV = v end),
+})
+
+layout(pages[2], {
+    addToggle(pages[2], "ESP ativo", Config.ESP.Enabled, function(v) Config.ESP.Enabled = v end),
+    addSlider(pages[2], "Dist máx (m)", 0, 1000, Config.ESP.MaxDistance, function(v) Config.ESP.MaxDistance = v end),
+})
+
+local fbEndpoint = Instance.new("TextBox")
+fbEndpoint.Size = UDim2.new(1, -8, 0, 26)
+fbEndpoint.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
+fbEndpoint.BorderSizePixel = 0
+fbEndpoint.PlaceholderText = "http://127.0.0.1:8080/poll"
+fbEndpoint.Text = Config.Fullbridge.Endpoint
+fbEndpoint.TextColor3 = Color3.fromRGB(235, 235, 235)
+fbEndpoint.Font = Enum.Font.Code
+fbEndpoint.TextSize = 12
+fbEndpoint.ZIndex = 4
+Instance.new("UICorner", fbEndpoint).CornerRadius = UDim.new(0, 3)
+fbEndpoint.Parent = pages[3]
+
+local fbToken = Instance.new("TextBox")
+fbToken.Size = UDim2.new(1, -8, 0, 26)
+fbToken.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
+fbToken.BorderSizePixel = 0
+fbToken.PlaceholderText = "auth token"
+fbToken.Text = Config.Fullbridge.AuthToken
+fbToken.TextColor3 = Color3.fromRGB(235, 235, 235)
+fbToken.Font = Enum.Font.Code
+fbToken.TextSize = 12
+fbToken.ZIndex = 4
+Instance.new("UICorner", fbToken).CornerRadius = UDim.new(0, 3)
+fbToken.Parent = pages[3]
+
+local fbStatus = Instance.new("TextLabel")
+fbStatus.Size = UDim2.new(1, 0, 0, 18)
+fbStatus.BackgroundTransparency = 1
+fbStatus.Text = "idle"
+fbStatus.TextColor3 = Color3.fromRGB(220, 220, 220)
+fbStatus.Font = Enum.Font.Code
+fbStatus.TextSize = 12
+fbStatus.TextXAlignment = Enum.TextXAlignment.Left
+fbStatus.ZIndex = 4
+fbStatus.Parent = pages[3]
+
+layout(pages[3], {
+    addToggle(pages[3], "Bridge ativo", Config.Fullbridge.Enabled, function(v)
+        Config.Fullbridge.Enabled = v
+        fbStatus.Text = v and "polling..." or "idle"
+    end),
+    fbEndpoint, fbToken, fbStatus,
+    addSlider(pages[3], "Intervalo (ms)", 200, 5000, math.floor(Config.Fullbridge.Interval*1000),
+        function(v) Config.Fullbridge.Interval = v/1000 end),
+})
+
+fbEndpoint.FocusLost:Connect(function() Config.Fullbridge.Endpoint = fbEndpoint.Text end)
+fbToken.FocusLost:Connect(function() Config.Fullbridge.AuthToken = fbToken.Text end)
+
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "FrobloxFOV"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0)
+fovCircle.BackgroundTransparency = 1
+fovCircle.BorderSizePixel = 0
+fovCircle.Visible = false
+fovCircle.Parent = fovGui
+local fovStroke = Instance.new("UIStroke", fovCircle)
+fovStroke.Color = Color3.fromRGB(0, 255, 140)
+fovStroke.Thickness = 1
+fovStroke.Transparency = 0.4
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+
+local crosshair = Instance.new("Frame")
+crosshair.Size = UDim2.new(0, 4, 0, 4)
+crosshair.AnchorPoint = Vector2.new(0.5, 0.5)
+crosshair.Position = UDim2.new(0.5, 0, 0.5, 0)
+crosshair.BackgroundColor3 = Color3.fromRGB(0, 255, 140)
+crosshair.BorderSizePixel = 0
+crosshair.Visible = false
+crosshair.Parent = fovGui
+Instance.new("UICorner", crosshair).CornerRadius = UDim.new(1, 0)
+
+local espGui = Instance.new("ScreenGui")
+espGui.Name = "FrobloxESP"
+espGui.ResetOnSpawn = false
+espGui.IgnoreGuiInset = true
+espGui.DisplayOrder = 5
+espGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local espCache = {}
+
+local function destroyESP(plr)
+    local e = espCache[plr]
+    if e then
+        for _, g in pairs(e) do
+            if typeof(g) == "Instance" then pcall(function() g:Destroy() end) end
+        end
+        espCache[plr] = nil
+    end
+end
+
+local function makeESP(plr)
+    local box = Instance.new("Frame")
+    box.BackgroundTransparency = 1
+    box.BorderSizePixel = 0
+    box.Visible = false
+    box.Parent = espGui
+    local s = Instance.new("UIStroke", box)
+    s.Color = Config.ESP.BoxColor
+    s.Thickness = Config.ESP.BoxThickness
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.TextColor3 = Config.ESP.NameColor
+    nameLbl.Font = Enum.Font.Code
+    nameLbl.TextSize = Config.ESP.TextSize
+    nameLbl.TextStrokeTransparency = 0.6
+    nameLbl.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    nameLbl.Visible = false
+    nameLbl.Parent = espGui
+
+    local health = Instance.new("Frame")
+    health.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    health.BorderSizePixel = 0
+    health.Visible = false
+    health.Parent = espGui
+    local hf = Instance.new("Frame")
+    hf.BackgroundColor3 = Config.ESP.HealthColor
+    hf.BorderSizePixel = 0
+    hf.Parent = health
+
+    espCache[plr] = {box=box, name=nameLbl, health=health, hf=hf, stroke=s}
+end
+
+local function worldToScreen(pos)
+    local cf, vp = Camera.CFrame, Camera.ViewportSize
+    local rel = cf:PointToObjectSpace(pos)
+    if rel.Z >= 0 then return nil end
+    local f = (vp.Y * 0.5) / math.tan(math.rad(Camera.FieldOfView) * 0.5)
+    return Vector2.new(rel.X / -rel.Z * f + vp.X * 0.5, rel.Y / -rel.Z * f + vp.Y * 0.5)
+end
+
+local function getHealth(plr)
+    local char = plr.Character
+    if not char then return 0 end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return 0 end
+    return math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+end
+
+local function updateESP()
+    if not Config.ESP.Enabled then
+        for _, e in pairs(espCache) do
+            e.box.Visible = false
+            e.name.Visible = false
+            e.health.Visible = false
+        end
+        return
+    end
+
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local myPos = myHrp and myHrp.Position or Vector3.zero
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            if not espCache[plr] then makeESP(plr) end
+            local e = espCache[plr]
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local visible = false
+
+            if hrp then
+                local dist = (hrp.Position - myPos).Magnitude
+                if dist <= Config.ESP.MaxDistance then
+                    local hStuds = 5.5
+                    local topWorld = hrp.Position + Vector3.new(0, hStuds * 0.5, 0)
+                    local botWorld = hrp.Position - Vector3.new(0, hStuds * 0.5, 0)
+
+                    local top = worldToScreen(topWorld)
+                    local bot = worldToScreen(botWorld)
+
+                    if top and bot then
+                        local h = bot.Y - top.Y
+                        if h > 4 then
+                            local w = h * Config.ESP.BoxWidthRatio
+                            local centerX = (top.X + bot.X) * 0.5
+                            local boxX = centerX - w * 0.5
+                            local boxY = top.Y
+
+                            e.box.Size = UDim2.new(0, w, 0, h)
+                            e.box.Position = UDim2.new(0, boxX, 0, boxY)
+                            e.box.Visible = true
+                            e.stroke.Color = Config.ESP.BoxColor
+                            e.stroke.Thickness = Config.ESP.BoxThickness
+
+                            e.name.Text = plr.Name
+                            e.name.Size = UDim2.new(0, 160, 0, 16)
+                            e.name.Position = UDim2.new(0, centerX - 80, 0, boxY - 18)
+                            e.name.Visible = true
+
+                            e.health.Size = UDim2.new(0, 3, 0, h)
+                            e.health.Position = UDim2.new(0, boxX - 6, 0, boxY)
+                            e.health.Visible = true
+
+                            local hp = getHealth(plr)
+                            e.hf.Size = UDim2.new(1, 0, hp, 0)
+                            e.hf.Position = UDim2.new(0, 0, 1 - hp, 0)
+                            e.hf.BackgroundColor3 = Config.ESP.HealthColor
+
+                            visible = true
+                        end
+                    end
+                end
+            end
+
+            if not visible then
+                e.box.Visible = false
+                e.name.Visible = false
+                e.health.Visible = false
+            end
+        end
+    end
+end
+
+local function hasLineOfSight(from, to)
+    if not Config.Aimbot.WallCheck then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local chars = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character then chars[#chars+1] = p.Character end
+    end
+    params.FilterDescendantsInstances = chars
+    return Workspace:Raycast(from, to - from, params) == nil
+end
+
+local function getAimPart(char)
+    return char:FindFirstChild(Config.Aimbot.AimPart)
+        or char:FindFirstChild("Head")
+        or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function findTarget()
+    if not Config.Aimbot.Enabled then return nil end
+    local myChar = LocalPlayer.Character
+    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return nil end
+    local myPos = myHrp.Position
+    local vp = Camera.ViewportSize
+    local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local bestPos, bestDist = nil, math.huge
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local ok = true
+            if Config.Aimbot.IgnoreFriends and FriendsCache[plr.UserId] then ok = false end
+            if Config.Aimbot.TeamCheck and plr.Team and LocalPlayer.Team
+               and plr.Team == LocalPlayer.Team then ok = false end
+            if ok then
+                local pchar = plr.Character
+                local phrp = pchar and pchar:FindFirstChild("HumanoidRootPart")
+                local part = pchar and getAimPart(pchar)
+                if phrp and part then
+                    local dist = (phrp.Position - myPos).Magnitude
+                    if dist <= Config.Aimbot.Range then
+                        local targetPos = part.Position + (part.Velocity * Config.Aimbot.Prediction)
+                        local screen = worldToScreen(targetPos)
+                        if screen then
+                            local d = (screen - center).Magnitude
+                            if d <= Config.Aimbot.FOV and d < bestDist then
+                                if hasLineOfSight(Camera.CFrame.Position, targetPos) then
+                                    bestPos = targetPos
+                                    bestDist = d
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPos
+end
+
+RunService.RenderStepped:Connect(function()
+    if Config.Aimbot.DrawFOV then
+        fovCircle.Visible = true
+        local size = Config.Aimbot.FOV * 2
+        fovCircle.Size = UDim2.new(0, size, 0, size)
+        fovStroke.Transparency = Config.Aimbot.Enabled and 0.4 or 0.85
+        crosshair.Visible = true
+    else
+        fovCircle.Visible = false
+        crosshair.Visible = false
+    end
+
+    updateESP()
+
+    if Config.Aimbot.Enabled and Config.Aimbot.AlwaysOn then
+        local target = findTarget()
+        if target then
+            local camPos = Camera.CFrame.Position
+            local look = CFrame.new(camPos, camPos + (target - camPos).Unit)
+            local alpha = math.clamp(Config.Aimbot.Smoothness, 0.05, 1)
+            Camera.CFrame = Camera.CFrame:Lerp(look, alpha)
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+    destroyESP(plr)
+end)
+
+local function bridgePoll()
+    local endpoint = Config.Fullbridge.Endpoint
+    if endpoint == "" then return end
+    local headers = {}
+    if Config.Fullbridge.AuthToken ~= "" then
+        headers["Authorization"] = "Bearer " .. Config.Fullbridge.AuthToken
+    end
+    local body, status = httpRequest(endpoint, "GET", headers, nil)
+    if not body then
+        fbStatus.Text = "poll failed (status " .. tostring(status) .. ")"
+        return
+    end
+    local decOk, decoded = pcall(function() return HttpService:JSONDecode(body) end)
+    if not decOk or not decoded then
+        fbStatus.Text = "bad json (" .. #body .. "b)"
+        return
+    end
+    if decoded.code and type(decoded.code) == "string" and decoded.code ~= "" then
+        fbStatus.Text = "recv " .. #decoded.code .. "b"
+        local execOk, execErr = pcall(function() loadstring(decoded.code)() end)
+        if execOk then
+            fbStatus.Text = "exec ok"
+            if decoded.id and Config.Fullbridge.Endpoint ~= "" then
+                pcall(function()
+                    httpRequest(endpoint .. "/ack", "POST",
+                        {["Content-Type"] = "application/json",
+                         ["Authorization"] = headers["Authorization"] or ""},
+                        HttpService:JSONEncode({id = decoded.id, ok = true}))
+                end)
+            end
+        else
+            fbStatus.Text = "err " .. tostring(execErr):sub(1, 48)
+        end
+    else
+        fbStatus.Text = "ok (" .. #body .. "b)"
+    end
+end
+
+task.spawn(function()
+    local lastPoll = 0
+    while true do
+        local now = tick()
+        if Config.Fullbridge.Enabled
+        and Config.Fullbridge.Endpoint ~= ""
+        and (now - lastPoll) >= Config.Fullbridge.Interval then
+            lastPoll = now
+            pcall(bridgePoll)
+        end
+        task.wait(0.25)
+    end
+end)
+
+print("[froblox v5] carregado — tudo OFF no boot")
